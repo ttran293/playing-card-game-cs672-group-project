@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { detectImage } from './detectImage.js';
 
-export default function LiveScan({ video }) {
+export default function LiveScan({ video, onPrediction }) {
   const [last, setLast] = useState(null);
   const [error, setError] = useState('');
 
@@ -22,12 +22,14 @@ export default function LiveScan({ video }) {
         canvas.width = source.videoWidth;
         canvas.height = source.videoHeight;
         canvas.getContext('2d').drawImage(source, 0, 0);
+        const capturedAt = new Date();
         const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.94));
         if (signal.aborted) return;
         if (!blob) throw new Error('Could not capture the camera frame.');
         const result = await detectImage(blob, signal);
         if (signal.aborted) return;
         setLast(result);
+        onPrediction(result, capturedAt);
         // Sample the current camera frame only after the previous scan finishes.
         timer = setTimeout(scan, 0);
       } catch (err) {
@@ -36,7 +38,7 @@ export default function LiveScan({ video }) {
     }
     scan();
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [video]);
+  }, [video, onPrediction]);
 
   return <section className="last-scan">
     <h2>Last scan</h2>

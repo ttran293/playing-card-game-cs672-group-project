@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import LiveScan from './LiveScan.jsx';
 import { detectImage } from './detectImage.js';
@@ -6,6 +6,18 @@ import './styles.css';
 
 const MAX_BYTES = 20 * 1024 * 1024;
 function App() {
+  const [history, setHistory] = useState([]);
+  const historyView = useRef(null);
+  const followLatest = useRef(true);
+  const recordPrediction = useCallback((result, time) => {
+    const row = { time: time.toLocaleTimeString(), game: result.game, count: result.cards.length,
+      hands: result.clusters.map(c => `Hand ${c.id}: ${c.cards.join(', ')}`), seconds: result.elapsed_seconds };
+    setHistory(previous => [...previous, row]);
+  }, []);
+  useLayoutEffect(() => {
+    const view = historyView.current;
+    if (view && followLatest.current) view.scrollTop = view.scrollHeight;
+  }, [history]);
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState('');
   const [result, setResult] = useState(null);
@@ -114,8 +126,10 @@ function App() {
     setResult(null);
     setShowOriginal(false);
     try {
+      const submittedAt = new Date();
       const prediction = await detectImage(file);
       setResult(prediction);
+      recordPrediction(prediction, submittedAt);
     } catch (err) {
       setError(err.message === 'Failed to fetch' ? 'Cannot reach the backend. Check that FastAPI is running on port 8000.' : err.message);
     } finally { setBusy(false); }
@@ -164,12 +178,29 @@ function App() {
             onError={() => setError('Could not display this image. Choose another photo.')} />
         ) : <p>Upload an image or take a photo.</p>}
       </div>
-      </div>{live && <LiveScan video={video} />}</div>
+      </div>{live && <LiveScan video={video} onPrediction={recordPrediction} />}</div>
       {file && !camera && <p className="filename">{file.name}</p>}
       {result && !camera && <section aria-label="Detection results">
         <button onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? 'Show detections' : 'Show original'}</button>
         <p>Game: {result.game} · Cards: {result.cards.length} · Clusters: {result.clusters.length} · Raw detections: {result.raw_count} · {result.elapsed_seconds}s</p>
         {result.clusters.map(cluster => <p key={cluster.id}>Cluster {cluster.id}: {cluster.cards.join(', ')}</p>)}
+      </section>}
+      {(live || history.length > 0) && <section aria-labelledby="history-heading">
+        <h2 id="history-heading">Prediction history</h2>
+        <div className="history-view" ref={historyView} tabIndex={0} onScroll={event => {
+          const view = event.currentTarget;
+          followLatest.current = view.scrollHeight - view.clientHeight - view.scrollTop < 4;
+        }}>
+          <table aria-labelledby="history-heading"><thead><tr>
+            {['Scan', 'Time', 'Game', 'Cards', 'Hands', 'Analysis time'].map(label => <th scope="col" key={label}>{label}</th>)}
+          </tr></thead><tbody>
+            {history.map((row, i) => <tr key={i}>
+              <td>{i + 1}</td><td>{row.time}</td><td>{row.game}</td><td>{row.count}</td>
+              <td>{row.hands.length ? row.hands.map(hand => <div key={hand}>{hand}</div>) : '—'}</td><td>{row.seconds} s</td>
+            </tr>)}
+            {!history.length && <tr><td colSpan={6}>Waiting for the first prediction…</td></tr>}
+          </tbody></table>
+        </div>
       </section>}
     </main>
   );
