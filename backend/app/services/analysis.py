@@ -54,7 +54,7 @@ def _best_orientation(pipeline, detector, image):
         kept = pipeline.deduplicate(after_nms)
         return raw, kept
 
-    best_image = image
+    best_rotation = None
     best_raw, best_kept = run(image)
 
     if w > h:
@@ -62,9 +62,9 @@ def _best_orientation(pipeline, detector, image):
             rotated = cv2.rotate(image, code)
             raw, kept = run(rotated)
             if len(kept) > len(best_kept):
-                best_image, best_raw, best_kept = rotated, raw, kept
+                best_rotation, best_raw, best_kept = code, raw, kept
 
-    return best_image, best_raw, best_kept
+    return best_rotation, best_raw, best_kept
 
 
 def analyze_image(contents):
@@ -76,9 +76,19 @@ def analyze_image(contents):
     started = time.perf_counter()
     image = pipeline.standardize_image(image)
     detector = load_detector(pipeline)
-    image, raw, kept = _best_orientation(pipeline, detector, image)
+    rotation, raw, kept = _best_orientation(pipeline, detector, image)
     height, width = image.shape[:2]
-    cluster_ids = pipeline.cluster_cards(kept, width, height)
+    if rotation is None:
+        cluster_ids = pipeline.cluster_cards(kept, width, height)
+    else:
+        cluster_ids = pipeline.cluster_cards(kept, height, width)
+        # Map continuous box centers and sizes back to the camera's axes.
+        for box in kept:
+            if rotation == cv2.ROTATE_90_CLOCKWISE:
+                box.x, box.y = box.y, height - box.x
+            else:
+                box.x, box.y = width - box.y, box.x
+            box.width, box.height = box.height, box.width
 
     clusters = {}
     cards = []
