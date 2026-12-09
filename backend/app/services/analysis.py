@@ -69,6 +69,7 @@ def _best_orientation(pipeline, detector, image):
 
 def analyze_image(contents):
     image = read_image(contents)
+    source_height, source_width = image.shape[:2]
 
     # Import the heavy inference package only for valid image uploads.
     from ..logic import detect_cards as pipeline
@@ -119,6 +120,8 @@ def analyze_image(contents):
         "cards": cards,
         "clusters": cluster_results,
         "raw_count": len(raw),
+        "source_width": source_width,
+        "source_height": source_height,
         "width": width,
         "height": height,
         "elapsed_seconds": round(time.perf_counter() - started, 1),

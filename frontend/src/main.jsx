@@ -5,12 +5,20 @@ import { detectImage } from './detectImage.js';
 import './styles.css';
 
 const MAX_BYTES = 20 * 1024 * 1024;
+const CAMERA_SIZES = { '720p': [1280, 720], '1080p': [1920, 1080], '4K': [3840, 2160] };
+
+function preferredSize(preset) {
+  const [width, height] = CAMERA_SIZES[preset];
+  return { width: { ideal: width }, height: { ideal: height } };
+}
+
 function App() {
   const [history, setHistory] = useState([]);
   const historyView = useRef(null);
   const followLatest = useRef(true);
   const recordPrediction = useCallback((result, time) => {
     const row = { time: time.toLocaleTimeString(), game: result.game, count: result.cards.length,
+      resolution: `${result.source_width} × ${result.source_height}`,
       hands: result.clusters.map(c => `Hand ${c.id}: ${c.cards.join(', ')}`), seconds: result.elapsed_seconds };
     setHistory(previous => [...previous, row]);
   }, []);
@@ -27,6 +35,7 @@ function App() {
   const [live, setLive] = useState(false);
   const [devices, setDevices] = useState([]);
   const [deviceId, setDeviceId] = useState('');
+  const [preset, setPreset] = useState('1080p');
   const [openingCamera, setOpeningCamera] = useState(false);
   const [ready, setReady] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
@@ -88,6 +97,7 @@ function App() {
     try {
       const next = await navigator.mediaDevices.getUserMedia({ video: {
         ...(selected ? { deviceId: { exact: selected } } : { facingMode: { ideal: 'environment' } }),
+        ...preferredSize(preset),
       }, audio: false });
       if (cameraRequest.current !== requestId) { next.getTracks().forEach(track => track.stop()); return; }
       stream.current = next;
@@ -117,6 +127,17 @@ function App() {
       if (blob) chooseFile(new File([blob], 'camera-photo.jpg', { type: 'image/jpeg' }));
       else setError('Could not capture the photo. Please try again.');
     }, 'image/jpeg', 0.95);
+  }
+
+  async function changeResolution(next) {
+    const track = stream.current?.getVideoTracks()[0];
+    if (!track) return;
+    try {
+      await track.applyConstraints(preferredSize(next));
+      if (stream.current?.getVideoTracks()[0] === track) setPreset(next);
+    } catch {
+      if (stream.current?.getVideoTracks()[0] === track) setError('Could not change camera resolution.');
+    }
   }
 
   async function detect() {
@@ -151,6 +172,9 @@ function App() {
           {devices.length > 0 && <label>Camera<select value={deviceId} onChange={event => {
             stopCamera(); openCamera(event.target.value);
           }}>{devices.map((device, i) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Camera ${i + 1}`}</option>)}</select></label>}
+          <label>Preferred resolution <select value={preset} onChange={event => changeResolution(event.target.value)}>
+            {Object.keys(CAMERA_SIZES).map(size => <option key={size}>{size}</option>)}
+          </select></label>
           </div>
           <div className="camera-actions">
           {!live && <button disabled={!ready} onClick={capture}>Take photo</button>}
@@ -192,13 +216,13 @@ function App() {
           followLatest.current = view.scrollHeight - view.clientHeight - view.scrollTop < 4;
         }}>
           <table aria-labelledby="history-heading"><thead><tr>
-            {['Scan', 'Time', 'Game', 'Cards', 'Hands', 'Analysis time'].map(label => <th scope="col" key={label}>{label}</th>)}
+            {['Scan', 'Time', 'Captured resolution', 'Game', 'Cards', 'Hands', 'Analysis time'].map(label => <th scope="col" key={label}>{label}</th>)}
           </tr></thead><tbody>
             {history.map((row, i) => <tr key={i}>
-              <td>{i + 1}</td><td>{row.time}</td><td>{row.game}</td><td>{row.count}</td>
+              <td>{i + 1}</td><td>{row.time}</td><td>{row.resolution || '—'}</td><td>{row.game}</td><td>{row.count}</td>
               <td>{row.hands.length ? row.hands.map(hand => <div key={hand}>{hand}</div>) : '—'}</td><td>{row.seconds} s</td>
             </tr>)}
-            {!history.length && <tr><td colSpan={6}>Waiting for the first prediction…</td></tr>}
+            {!history.length && <tr><td colSpan={7}>Waiting for the first prediction…</td></tr>}
           </tbody></table>
         </div>
       </section>}
