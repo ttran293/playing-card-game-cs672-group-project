@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import LiveScan from './LiveScan.jsx';
+import { detectImage } from './detectImage.js';
 import './styles.css';
 
 const MAX_BYTES = 20 * 1024 * 1024;
-
 function App() {
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState('');
@@ -11,6 +12,9 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [camera, setCamera] = useState(false);
+  const [live, setLive] = useState(false);
+  const [devices, setDevices] = useState([]);
+  const [deviceId, setDeviceId] = useState('');
   const [openingCamera, setOpeningCamera] = useState(false);
   const [ready, setReady] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
@@ -44,6 +48,7 @@ function App() {
     stream.current?.getTracks().forEach(track => track.stop());
     stream.current = null;
     setCamera(false);
+    setLive(false);
     setOpeningCamera(false);
     setReady(false);
   }
@@ -61,7 +66,7 @@ function App() {
     setError('');
   }
 
-  async function openCamera() {
+  async function openCamera(selected = deviceId) {
     setError('');
     if (!navigator.mediaDevices?.getUserMedia) {
       setError('Camera access needs localhost or HTTPS and a supported browser. You can upload a photo instead.'); return;
@@ -69,11 +74,17 @@ function App() {
     const requestId = ++cameraRequest.current;
     setOpeningCamera(true);
     try {
-      const next = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      const next = await navigator.mediaDevices.getUserMedia({ video: {
+        ...(selected ? { deviceId: { exact: selected } } : { facingMode: { ideal: 'environment' } }),
+      }, audio: false });
       if (cameraRequest.current !== requestId) { next.getTracks().forEach(track => track.stop()); return; }
       stream.current = next;
       setCamera(true);
       setReady(false);
+      setDeviceId(next.getVideoTracks()[0].getSettings().deviceId || '');
+      navigator.mediaDevices.enumerateDevices().then(list => {
+        if (cameraRequest.current === requestId) setDevices(list.filter(d => d.kind === 'videoinput'));
+      }).catch(() => {});
     } catch (err) {
       if (cameraRequest.current === requestId) setError(err.name === 'NotAllowedError'
         ? 'Camera permission was denied. Allow camera access in your browser or upload a photo.'
@@ -103,37 +114,44 @@ function App() {
     setResult(null);
     setShowOriginal(false);
     try {
-      const response = await fetch('/api/detect', {
-        method: 'POST', headers: { 'Content-Type': file.type }, body: file,
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(data?.detail || 'Detection failed. Check that the backend is running.');
-      if (!data?.annotated_image || !Array.isArray(data.cards)) throw new Error('The backend returned an unexpected response.');
-      setResult(data);
+      const prediction = await detectImage(file);
+      setResult(prediction);
     } catch (err) {
       setError(err.message === 'Failed to fetch' ? 'Cannot reach the backend. Check that FastAPI is running on port 8000.' : err.message);
     } finally { setBusy(false); }
   }
 
   return (
-    <main>
-      <h1>Card detection</h1>
-      <div className="controls">
+    <main className={live ? 'live-mode' : ''}>
+      <header className="page-header">
+        <h1>Card detection</h1>
         <input ref={upload} type="file" accept="image/jpeg,image/png,image/webp" hidden
           onChange={event => { chooseFile(event.target.files[0]); event.target.value = ''; }} />
         <button disabled={busy || openingCamera} onClick={() => upload.current.click()}>Upload image</button>
-        {!camera && !openingCamera && <button disabled={busy} onClick={openCamera}>Open camera</button>}
+      </header>
+      <div className="controls">
+        {!camera && !openingCamera && <button disabled={busy} onClick={() => openCamera()}>Open camera</button>}
         {openingCamera && <button onClick={stopCamera}>Cancel camera request</button>}
         {camera && <>
-          <button disabled={!ready} onClick={capture}>Take photo</button>
+          <div className="camera-settings">
+          {devices.length > 0 && <label>Camera<select value={deviceId} onChange={event => {
+            stopCamera(); openCamera(event.target.value);
+          }}>{devices.map((device, i) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Camera ${i + 1}`}</option>)}</select></label>}
+          </div>
+          <div className="camera-actions">
+          {!live && <button disabled={!ready} onClick={capture}>Take photo</button>}
+          <button disabled={!ready} onClick={() => setLive(!live)}>{live ? 'Stop live scanning' : 'Start live scanning'}</button>
           <button onClick={stopCamera}>Close camera</button>
+          </div>
         </>}
-        <button disabled={!file || busy || camera || openingCamera} onClick={detect}>
+        {!camera && <button disabled={!file || busy || openingCamera} onClick={detect}>
           {busy ? 'Detecting…' : 'Detect'}
-        </button>
+        </button>}
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       {busy && <p role="status">Detecting cards. The first run may take a few minutes.</p>}
+      <div className={live ? 'live-grid' : ''}><div>
+      {live && <h2>Live table</h2>}
       <div className={`preview ${dragging ? 'dragging' : ''}`}
         onDragOver={event => { event.preventDefault(); if (!busy && !camera) setDragging(true); }}
         onDragLeave={() => setDragging(false)}
@@ -146,6 +164,7 @@ function App() {
             onError={() => setError('Could not display this image. Choose another photo.')} />
         ) : <p>Upload an image or take a photo.</p>}
       </div>
+      </div>{live && <LiveScan video={video} />}</div>
       {file && !camera && <p className="filename">{file.name}</p>}
       {result && !camera && <section aria-label="Detection results">
         <button onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? 'Show detections' : 'Show original'}</button>
