@@ -17,7 +17,7 @@ function App() {
   const historyView = useRef(null);
   const followLatest = useRef(true);
   const recordPrediction = useCallback((result, time) => {
-    const row = { time: time.toLocaleTimeString(), game: result.game, count: result.cards.length,
+    const row = { time: time.toLocaleTimeString(), game: result.game, count: result.cards.length, frameUrl: result.saved_frame_url,
       resolution: `${result.source_width} × ${result.source_height}`,
       hands: result.clusters.map(c => `Hand ${c.id}: ${c.cards.join(', ')}`), seconds: result.elapsed_seconds };
     setHistory(previous => [...previous, row]);
@@ -216,13 +216,14 @@ function App() {
           followLatest.current = view.scrollHeight - view.clientHeight - view.scrollTop < 4;
         }}>
           <table aria-labelledby="history-heading"><thead><tr>
-            {['Scan', 'Time', 'Captured resolution', 'Game', 'Cards', 'Hands', 'Analysis time'].map(label => <th scope="col" key={label}>{label}</th>)}
+            {['Scan', 'Time', 'Captured resolution', 'Game', 'Cards', 'Hands', 'Analysis time', 'Frame'].map(label => <th scope="col" key={label}>{label}</th>)}
           </tr></thead><tbody>
             {history.map((row, i) => <tr key={i}>
               <td>{i + 1}</td><td>{row.time}</td><td>{row.resolution || '—'}</td><td>{row.game}</td><td>{row.count}</td>
               <td>{row.hands.length ? row.hands.map(hand => <div key={hand}>{hand}</div>) : '—'}</td><td>{row.seconds} s</td>
+              <td>{row.frameUrl ? <a href={row.frameUrl} target="_blank" rel="noopener">Open image</a> : '—'}</td>
             </tr>)}
-            {!history.length && <tr><td colSpan={7}>Waiting for the first prediction…</td></tr>}
+            {!history.length && <tr><td colSpan={8}>Waiting for the first prediction…</td></tr>}
           </tbody></table>
         </div>
       </section>}

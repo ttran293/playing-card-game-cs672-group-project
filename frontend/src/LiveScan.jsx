@@ -43,7 +43,11 @@ export default function LiveScan({ video, onPrediction }) {
   return <section className="last-scan">
     <h2>Last scan</h2>
     <div className="preview">{last
-      ? <img src={last.annotated_image} alt="Scanned table" />
+      ? last.saved_frame_url
+        ? <a href={last.saved_frame_url} target="_blank" rel="noopener" aria-label="Open last detected frame">
+            <img src={last.annotated_image} alt="Scanned table with card labels and hand groups" />
+          </a>
+        : <img src={last.annotated_image} alt="Scanned table" />
       : !error && <p>Waiting for the first result…</p>}
     </div>
     {error && <p role="alert">{error}</p>}

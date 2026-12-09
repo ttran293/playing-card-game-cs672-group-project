@@ -2,15 +2,19 @@
 
 import base64
 from dataclasses import asdict
+from datetime import datetime
 from io import BytesIO
 import os
+from pathlib import Path
 import time
+from uuid import uuid4
 
 import cv2
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 model = None
+SCAN_DIR = Path(__file__).resolve().parents[3] / "results" / "scans"
 
 
 def read_image(contents):
@@ -115,7 +119,17 @@ def analyze_image(contents):
         cluster_results.append({"id": cluster_id + 1, "cards": labels})
 
     annotated = pipeline.create_annotations(image, kept, cluster_ids)
+    saved_frame_url = None
+    if cards:
+        timestamp = datetime.now().astimezone().strftime("%Y-%m-%d_%H-%M-%S-%f")
+        folder = f"{timestamp}_{uuid4().hex[:8]}"
+        destination = SCAN_DIR / folder
+        destination.mkdir(parents=True)
+        if not cv2.imwrite(str(destination / "frame.jpg"), annotated, [cv2.IMWRITE_JPEG_QUALITY, 94]):
+            raise OSError("Could not save detected frame")
+        saved_frame_url = f"/api/scans/{folder}/frame.jpg"
     return {
+        "saved_frame_url": saved_frame_url,
         "game": pipeline.classify_game(clusters),
         "cards": cards,
         "clusters": cluster_results,
