@@ -1,14 +1,26 @@
 import logging
+import re
 from threading import Lock
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
-from ..services.analysis import analyze_image
+from ..services.analysis import SCAN_DIR, analyze_image
 
 router = APIRouter()
 analysis_lock = Lock()
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+
+@router.get("/scans/{folder}/frame.jpg")
+def saved_frame(folder: str):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{6}_[0-9a-f]{8}", folder):
+        raise HTTPException(404, "Frame not found")
+    path = SCAN_DIR / folder / "frame.jpg"
+    if not path.is_file():
+        raise HTTPException(404, "Frame not found")
+    return FileResponse(path, media_type="image/jpeg")
 
 
 async def read_upload(request):

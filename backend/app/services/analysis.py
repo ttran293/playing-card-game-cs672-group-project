@@ -2,15 +2,19 @@
 
 import base64
 from dataclasses import asdict
+from datetime import datetime
 from io import BytesIO
 import os
+from pathlib import Path
 import time
+from uuid import uuid4
 
 import cv2
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 model = None
+SCAN_DIR = Path(__file__).resolve().parents[3] / "results" / "scans"
 
 
 def read_image(contents):
@@ -54,7 +58,7 @@ def _best_orientation(pipeline, detector, image):
         kept = pipeline.deduplicate(after_nms)
         return raw, kept
 
-    best_image = image
+    best_rotation = None
     best_raw, best_kept = run(image)
 
     if w > h:
@@ -62,13 +66,14 @@ def _best_orientation(pipeline, detector, image):
             rotated = cv2.rotate(image, code)
             raw, kept = run(rotated)
             if len(kept) > len(best_kept):
-                best_image, best_raw, best_kept = rotated, raw, kept
+                best_rotation, best_raw, best_kept = code, raw, kept
 
-    return best_image, best_raw, best_kept
+    return best_rotation, best_raw, best_kept
 
 
 def analyze_image(contents):
     image = read_image(contents)
+    source_height, source_width = image.shape[:2]
 
     # Import the heavy inference package only for valid image uploads.
     from ..logic import detect_cards as pipeline
@@ -76,9 +81,19 @@ def analyze_image(contents):
     started = time.perf_counter()
     image = pipeline.standardize_image(image)
     detector = load_detector(pipeline)
-    image, raw, kept = _best_orientation(pipeline, detector, image)
+    rotation, raw, kept = _best_orientation(pipeline, detector, image)
     height, width = image.shape[:2]
-    cluster_ids = pipeline.cluster_cards(kept, width, height)
+    if rotation is None:
+        cluster_ids = pipeline.cluster_cards(kept, width, height)
+    else:
+        cluster_ids = pipeline.cluster_cards(kept, height, width)
+        # Map continuous box centers and sizes back to the camera's axes.
+        for box in kept:
+            if rotation == cv2.ROTATE_90_CLOCKWISE:
+                box.x, box.y = box.y, height - box.x
+            else:
+                box.x, box.y = width - box.y, box.x
+            box.width, box.height = box.height, box.width
 
     clusters = {}
     cards = []
@@ -104,11 +119,23 @@ def analyze_image(contents):
         cluster_results.append({"id": cluster_id + 1, "cards": labels})
 
     annotated = pipeline.create_annotations(image, kept, cluster_ids)
+    saved_frame_url = None
+    if cards:
+        timestamp = datetime.now().astimezone().strftime("%Y-%m-%d_%H-%M-%S-%f")
+        folder = f"{timestamp}_{uuid4().hex[:8]}"
+        destination = SCAN_DIR / folder
+        destination.mkdir(parents=True)
+        if not cv2.imwrite(str(destination / "frame.jpg"), annotated, [cv2.IMWRITE_JPEG_QUALITY, 94]):
+            raise OSError("Could not save detected frame")
+        saved_frame_url = f"/api/scans/{folder}/frame.jpg"
     return {
+        "saved_frame_url": saved_frame_url,
         "game": pipeline.classify_game(clusters),
         "cards": cards,
         "clusters": cluster_results,
         "raw_count": len(raw),
+        "source_width": source_width,
+        "source_height": source_height,
         "width": width,
         "height": height,
         "elapsed_seconds": round(time.perf_counter() - started, 1),
